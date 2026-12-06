@@ -1,0 +1,107 @@
+name: Ekran Sanati derle
+
+# Tek zip: Ekran-Sanati.zip yeni bir surume (Release) eklenip yayinlaninca calisir.
+# Derlenen APK ve Windows kurulumu ayni surume eklenir.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  hazirla:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.t.outputs.tag }}
+    steps:
+      - id: t
+        name: Surumu bul
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            TAG="${{ github.event.release.tag_name }}"
+          else
+            TAG=$(gh release view -R "${{ github.repository }}" --json tagName --jq .tagName)
+          fi
+          echo "Surum: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: hazirla
+    runs-on: ubuntu-latest
+    steps:
+      - name: Paketi indir ve ac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ needs.hazirla.outputs.tag }}" -R "${{ github.repository }}" -p Ekran-Sanati.zip
+          unzip -q -o Ekran-Sanati.zip -d src
+          ls -la src/web/videos || true
+      - name: Arayuzu APK icine koy
+        run: |
+          rm -rf src/android/app/src/main/assets/web
+          mkdir -p src/android/app/src/main/assets
+          cp -r src/web src/android/app/src/main/assets/web
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: APK derle
+        working-directory: src/android
+        run: gradle assembleRelease --no-daemon --stacktrace
+      - name: APK adini koy
+        run: cp src/android/app/build/outputs/apk/release/app-release.apk Ekran-Sanati.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: Ekran-Sanati.apk
+
+  windows:
+    needs: hazirla
+    runs-on: windows-latest
+    steps:
+      - name: Paketi indir ve ac
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ needs.hazirla.outputs.tag }}" -R "${{ github.repository }}" -p Ekran-Sanati.zip
+          Expand-Archive -Path Ekran-Sanati.zip -DestinationPath src -Force
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Windows uygulamasini derle
+        shell: pwsh
+        run: dotnet publish src/windows/EkranSanati.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:Version=1.0.${{ github.run_number }} -o src/publish
+      - name: Kurulum dosyasi yap
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $env:APP_VERSION = "1.0.${{ github.run_number }}"
+          & $iscc "src/windows/installer.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: src/out/Ekran-Sanati-Kurulum.exe
+
+  release:
+    needs: [hazirla, android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.hazirla.outputs.tag }}
+          files: dist/*
+          make_latest: true
