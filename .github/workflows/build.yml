@@ -1,6 +1,6 @@
 name: Ekran Sanati derle
 
-# Tek zip: Ekran-Sanati.zip yeni bir surume (Release) eklenip yayinlaninca calisir.
+# Tek zip: Ekran-Sanati.zip (adi degismis olsa da) yeni bir surume (Release) eklenip yayinlaninca calisir.
 # Derlenen APK ve Windows kurulumu ayni surume eklenir.
 on:
   release:
@@ -37,8 +37,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "${{ needs.hazirla.outputs.tag }}" -R "${{ github.repository }}" -p Ekran-Sanati.zip
-          unzip -q -o Ekran-Sanati.zip -d src
+          # Dosya adi indirirken degismis olabilir (or. Ekran-Sanati.1.zip); surumdeki zip'i adindan bagimsiz al
+          gh release download "${{ needs.hazirla.outputs.tag }}" -R "${{ github.repository }}" -p "*.zip" -D paket
+          f=$(ls paket/*.zip | head -n 1)
+          echo "Paket: $f"
+          unzip -q -o "$f" -d src
           ls -la src/web/videos || true
       - name: Arayuzu APK icine koy
         run: |
@@ -71,8 +74,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "${{ needs.hazirla.outputs.tag }}" -R "${{ github.repository }}" -p Ekran-Sanati.zip
-          Expand-Archive -Path Ekran-Sanati.zip -DestinationPath src -Force
+          gh release download "${{ needs.hazirla.outputs.tag }}" -R "${{ github.repository }}" -p "*.zip" -D paket
+          $f = Get-ChildItem -Path paket -Filter *.zip | Select-Object -First 1
+          Write-Host "Paket: $($f.Name)"
+          Expand-Archive -Path $f.FullName -DestinationPath src -Force
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
